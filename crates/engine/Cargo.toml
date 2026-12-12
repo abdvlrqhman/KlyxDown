@@ -28,7 +28,7 @@ md-5 = "0.11"
 # BitTorrent: magnets, DHT, piece-prioritized streaming. rustls like the rest of the engine.
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
 percent-encoding = "2"
-quick-xml = "0.41"
+quick-xml = "0.42"
 rusqlite = { version = "0.43", features = ["bundled"] }
 sha1 = "0.11"
 # Implicit FTPS (port 990) sits behind "deprecated".
