@@ -28,6 +28,7 @@
   import ScrollArea from './lib/ScrollArea.svelte';
   import Settings from './lib/Settings.svelte';
   import Shelf from './lib/Shelf.svelte';
+  import ContextMenu from './lib/ContextMenu.svelte';
   import TitleBar from './lib/TitleBar.svelte';
   import Toasts from './lib/Toasts.svelte';
   import UpdateBar from './lib/UpdateBar.svelte';
@@ -315,6 +316,7 @@
 {#if app.settingsOpen}<Settings />{/if}
 {#if app.queuesOpen}<Queues />{/if}
 <Toasts />
+<ContextMenu />
 
 <style>
   .shell {

@@ -50,7 +50,7 @@
     <div class="body" role="tabpanel" transition:slide={{ duration: ms(260) }}>
       <ScrollArea><div class="rows">
       {#each items as d (d.id)}
-        <div class="row" data-state={d.state}>
+        <div class="row" data-state={d.state} data-download={d.id}>
           <Icon name={kindIcon(d.name)} />
           <b title={d.name}>{d.name}</b>
           <span class="host">{d.host}</span>

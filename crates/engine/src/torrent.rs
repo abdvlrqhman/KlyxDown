@@ -37,6 +37,10 @@ pub(crate) struct TorrentSpec {
     /// Indexes of the files to download; `None` is all.
     pub(crate) files: Option<Vec<usize>>,
     pub(crate) dir: PathBuf,
+    /// Known to be a public torrent, so it may use [`PUBLIC_TRACKERS`]. Torrents saved before
+    /// this was recorded don't say, and don't use them.
+    #[serde(default)]
+    pub(crate) public: bool,
 }
 
 /// What a torrent holds, for the file picker.
@@ -47,6 +51,8 @@ pub struct TorrentInfo {
     pub info_hash: String,
     pub size: u64,
     pub files: Vec<TorrentFile>,
+    /// Private torrents (private trackers) must only talk to their own tracker.
+    pub private: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -65,10 +71,30 @@ pub(crate) struct Torrents {
     dht: bool,
     /// Peers to try first (tests).
     pub(crate) peers: Mutex<Vec<SocketAddr>>,
-    /// `.torrent` bytes of inspected torrents, so adding one doesn't ask the swarm again.
-    inspected: Mutex<Vec<(String, bytes::Bytes)>>,
+    /// Inspected torrents: `.torrent` bytes, so adding one doesn't ask the swarm again, and the
+    /// peers met while reading its file list, so the download starts with them.
+    inspected: Mutex<Vec<Inspected>>,
     rate: Mutex<Option<u64>>,
 }
+
+struct Inspected {
+    info_hash: String,
+    bytes: bytes::Bytes,
+    peers: Vec<SocketAddr>,
+}
+
+/// Long-running public trackers, asked alongside a public torrent's own ones (never for a
+/// private torrent). Magnets often carry few or dead trackers; without these, finding the
+/// first peers falls to the DHT alone, which takes tens of seconds.
+const PUBLIC_TRACKERS: &[&str] = &[
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://explodie.org:6969/announce",
+    "udp://tracker.qu.ax:6969/announce",
+];
 
 pub(crate) fn is_torrent_source(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
@@ -141,7 +167,11 @@ impl Torrents {
     /// Reads a magnet (asking the swarm for its file list), a `.torrent` link or a `.torrent`
     /// file on disk.
     pub(crate) async fn inspect(&self, source: &str) -> Result<TorrentInfo> {
-        let add = if source.starts_with("magnet:") || source.starts_with("http") {
+        let add = if source.starts_with("magnet:") {
+            // librqbit takes a magnet's trackers from the link only. A magnet has no private
+            // flag to check, and it is already looked up on the public DHT.
+            AddTorrent::from_url(with_trackers(source, &self.public_trackers()))
+        } else if source.starts_with("http") {
             AddTorrent::from_url(source.to_string())
         } else {
             AddTorrent::from_bytes(tokio::fs::read(source).await?)
@@ -189,10 +219,15 @@ impl Torrents {
             info_hash: list.info_hash.as_string(),
             size: files.iter().map(|f| f.size).sum(),
             files,
+            private: list.info.info().private,
         };
         let mut seen = self.inspected.lock().unwrap_or_else(|e| e.into_inner());
-        seen.retain(|(h, _)| *h != info.info_hash);
-        seen.push((info.info_hash.clone(), list.torrent_bytes));
+        seen.retain(|i| i.info_hash != info.info_hash);
+        seen.push(Inspected {
+            info_hash: info.info_hash.clone(),
+            bytes: list.torrent_bytes,
+            peers: list.seen_peers,
+        });
         if seen.len() > 32 {
             seen.remove(0);
         }
@@ -205,8 +240,32 @@ impl Torrents {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .find(|(h, _)| h == info_hash)
-            .map(|(_, b)| b.clone())
+            .find(|i| i.info_hash == info_hash)
+            .map(|i| i.bytes.clone())
+    }
+
+    /// Off in tests, which use local peers only.
+    fn public_trackers(&self) -> Vec<String> {
+        if self.dht {
+            PUBLIC_TRACKERS.iter().map(|t| t.to_string()).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Peers to start with: the test peers, then those met while inspecting the torrent.
+    fn initial_peers(&self, info_hash: &str) -> Vec<SocketAddr> {
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(i) = self
+            .inspected
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|i| i.info_hash == info_hash)
+        {
+            peers.extend(&i.peers);
+        }
+        peers
     }
 
     /// Takes a torrent out of the session; `delete_files` removes what it downloaded.
@@ -248,6 +307,14 @@ impl Torrents {
         let stream = handle.stream(index).await.map_err(err)?;
         Ok((name, len, Box::new(stream)))
     }
+}
+
+/// `magnet` with `trackers` added as `tr` parameters.
+fn with_trackers(magnet: &str, trackers: &[String]) -> String {
+    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+    trackers.iter().fold(magnet.to_string(), |link, t| {
+        format!("{link}&tr={}", utf8_percent_encode(t, NON_ALPHANUMERIC))
+    })
 }
 
 fn apply_rate(session: &Session, rate: Option<u64>) {
@@ -305,13 +372,8 @@ pub(crate) async fn run(shared: &Shared, job: &Job) -> std::result::Result<Finis
                 output_folder: Some(spec.dir.to_string_lossy().into_owned()),
                 // Our own files from before a restart: check and continue them.
                 overwrite: true,
-                initial_peers: Some(
-                    torrents
-                        .peers
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone(),
-                ),
+                initial_peers: Some(torrents.initial_peers(&spec.info_hash)),
+                trackers: spec.public.then(|| torrents.public_trackers()),
                 ..AddTorrentOptions::default()
             };
             session
@@ -384,5 +446,25 @@ pub(crate) fn target(
             let folder = dir.join(crate::names::sanitize(&info.name));
             (folder.clone(), folder)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn magnets_get_the_public_trackers() {
+        let link = with_trackers(
+            "magnet:?xt=urn:btih:01c137287d6f0ed05a56742dae794f632c79ff3d",
+            &["udp://t.test:1337/announce".into()],
+        );
+        assert_eq!(
+            link,
+            "magnet:?xt=urn:btih:01c137287d6f0ed05a56742dae794f632c79ff3d&tr=udp%3A%2F%2Ft%2Etest%3A1337%2Fannounce"
+        );
+        let parsed = librqbit::Magnet::parse(&link).unwrap();
+        assert_eq!(parsed.trackers, ["udp://t.test:1337/announce"]);
+        assert!(with_trackers("magnet:?xt=urn:btih:x", &[]).ends_with(":x"));
     }
 }

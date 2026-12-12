@@ -58,11 +58,17 @@
   class="ch"
   class:open
   data-state={d.state}
+  data-download={d.id}
   role="button"
   tabindex="0"
   aria-expanded={open}
   onclick={(e) => !(e.target as HTMLElement).closest('button, .more') && ontoggle()}
-  onkeydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' ? ontoggle() : e.key === ' ' && (e.preventDefault(), d.state === 'downloading' ? app.run(() => api.pause(d.id)) : null))}
+  onkeydown={(e) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter') ontoggle();
+    else if (e.key === 'Delete') app.run(() => api.remove(d.id));
+    else if (e.key === ' ') (e.preventDefault(), d.state === 'downloading' && app.run(() => api.pause(d.id)));
+  }}
 >
   <span class="flash" bind:this={flash}></span>
   <div class="conns" aria-hidden="true" title={t('Connections')}>
@@ -92,6 +98,9 @@
       <button class="key sm sq" type="button" aria-label={t('Get a fresh link')} title={t('Get a fresh link')} onclick={() => (app.refresh = d)}><Icon name="link-break" /></button>
     {:else if d.state === 'failed'}
       <button class="key sm sq" type="button" aria-label={t('Try again')} title={t('Try again')} onclick={() => app.run(() => api.resume(d.id))}><Icon name="arrow-clockwise" /></button>
+    {/if}
+    {#if d.state === 'failed'}
+      <button class="key sm sq" type="button" aria-label={t('Remove from list')} title={t('Remove from list')} onclick={() => app.run(() => api.remove(d.id))}><Icon name="x" /></button>
     {/if}
   </div>
 
@@ -143,7 +152,7 @@
   .ch {
     position: relative;
     display: grid;
-    grid-template-columns: 20px minmax(0, 1fr) minmax(140px, 210px) 96px 28px;
+    grid-template-columns: 20px minmax(0, 1fr) minmax(140px, 210px) 96px 60px;
     column-gap: 14px;
     align-items: center;
     padding: 10px 8px 10px 10px;
@@ -234,6 +243,11 @@
     font-size: 11.5px;
     color: var(--ink-2);
     white-space: nowrap;
+  }
+  .acts {
+    display: flex;
+    gap: 4px;
+    justify-content: flex-end;
   }
   .more {
     grid-column: 2 / -1;

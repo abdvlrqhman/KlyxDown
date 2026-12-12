@@ -65,23 +65,18 @@ function report(reply) {
   return reply;
 }
 
-// Safari has no downloads API: there, links reach KlyxDown through the menus only.
-// When the browser starts it reloads its download history (and retries unfinished ones),
-// which can fire onCreated again: only take downloads that just started.
-const fresh = (item) => item.state === 'in_progress' && Date.now() - Date.parse(item.startTime) < 30_000;
-
-chrome.downloads?.onCreated.addListener(async (item) => {
-  const url = item.finalUrl || item.url;
-  if (!/^https?:/i.test(url) || !fresh(item) || Date.now() < bypassUntil || isImage(item, url)) return;
+// Should KlyxDown take this download? Images, Alt+clicks and small files stay with the browser.
+async function wanted(item, url) {
+  if (!/^https?:/i.test(url) || Date.now() < bypassUntil || isImage(item, url)) return false;
   const { enabled, minSizeMb } = await settings();
-  if (!enabled) return;
-  if (minSizeMb > 0 && item.totalBytes > 0 && item.totalBytes < minSizeMb * 1e6) return;
+  return enabled && !(minSizeMb > 0 && item.totalBytes > 0 && item.totalBytes < minSizeMb * 1e6);
+}
 
-  // Hold the browser's copy until the app confirms, so nothing is lost if the app is missing.
+// Offers the download to the app, holding the browser's copy (paused, so it doesn't use the
+// connection meanwhile) until the app answers. True when the app took it; the browser's copy
+// is then cancelled and erased. Otherwise (app missing, or the user said no) it resumes.
+async function handOver(item, url) {
   await chrome.downloads.pause(item.id).catch(() => {});
-  const [current] = await chrome.downloads.search({ id: item.id });
-  if (current?.state === 'complete') return;
-
   const reply = report(
     await send({
       type: 'download',
@@ -97,10 +92,44 @@ chrome.downloads?.onCreated.addListener(async (item) => {
   if (reply.ok) {
     await chrome.downloads.cancel(item.id).catch(() => {});
     await chrome.downloads.erase({ id: item.id }).catch(() => {});
-  } else {
-    // App unreachable, or the user chose to let the browser keep it.
-    await chrome.downloads.resume(item.id).catch(() => {});
+    return true;
   }
+  await chrome.downloads.resume(item.id).catch(() => {});
+  return false;
+}
+
+// Chromium shows a download (its bubble, the download bar, a Save As dialog) only once its
+// file name is settled. Settling it late, after the app has answered, means a download
+// KlyxDown takes never appears in the browser at all. Firefox has no such hook.
+// When the browser starts it reloads its download history (and retries unfinished ones),
+// which can fire these events again: only take downloads that just started.
+const fresh = (item) => item.state === 'in_progress' && Date.now() - Date.parse(item.startTime) < 30_000;
+// Ids one of the two listeners below has taken on, so a download is offered once.
+const handling = new Set();
+chrome.downloads?.onDeterminingFilename?.addListener((item, suggest) => {
+  if (handling.has(item.id) || !fresh(item)) return void suggest();
+  handling.add(item.id);
+  const url = item.finalUrl || item.url;
+  (async () => {
+    const taken = (await wanted(item, url)) && (await handOver(item, url));
+    if (!taken) suggest();
+  })().catch(() => suggest());
+  return true; // suggest() comes later
+});
+
+// Firefox, and Chromium when something else settles the name (automation does): take
+// downloads as they start. Safari has no downloads API at all; there, links reach KlyxDown
+// through the menus only.
+chrome.downloads?.onCreated.addListener(async (item) => {
+  const url = item.finalUrl || item.url;
+  if (!fresh(item)) return;
+  // Chromium asks for the name right after this event; give the hook above its turn.
+  if (chrome.downloads.onDeterminingFilename) await new Promise((r) => setTimeout(r, 1000));
+  if (handling.has(item.id)) return;
+  handling.add(item.id);
+  if (!(await wanted(item, url))) return;
+  const [current] = await chrome.downloads.search({ id: item.id });
+  if (current?.state !== 'complete') await handOver(item, url);
 });
 
 // Video and audio a page plays: whole files and HLS/DASH playlists, not the pieces of a
@@ -144,9 +173,21 @@ chrome.webRequest?.onHeadersReceived.addListener(
 chrome.tabs.onUpdated.addListener((tabId, change) => change.url && forget(tabId));
 chrome.tabs.onRemoved.addListener(forget);
 
-/** The page's video goes to KlyxDown, which finds the best quality with yt-dlp. */
-async function sendMedia(tab, file) {
-  const page = tab?.url;
+// The post of the video right-clicked (clicked) or most in view, from content.js.
+async function videoPage(tab, frameId, clicked) {
+  try {
+    return (await chrome.tabs.sendMessage(tab.id, { type: 'video-page', clicked }, { frameId: frameId ?? 0 }))?.page ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The page's video goes to KlyxDown, which finds the best quality with yt-dlp. On feeds the
+ * video's own post is sent rather than the feed (yt-dlp can't read a feed).
+ */
+async function sendMedia(tab, file, frameId, clicked = false) {
+  const page = (!file && tab?.id && (await videoPage(tab, frameId, clicked))) || tab?.url;
   if (!page || !/^https?:/i.test(page)) return { ok: false, error: 'Not a web page.' };
   return report(
     await send({
@@ -154,7 +195,7 @@ async function sendMedia(tab, file) {
       page,
       url: file ?? null,
       title: tab.title ?? null,
-      referrer: page,
+      referrer: tab.url,
       cookies: await cookieHeader(page),
       userAgent: navigator.userAgent,
       browser: browserName(),
@@ -162,12 +203,17 @@ async function sendMedia(tab, file) {
   );
 }
 
+// Keep in step with FEED in content.js.
+const FEEDS = ['instagram.com', 'facebook.com', 'tiktok.com', 'x.com', 'twitter.com', 'threads.net', 'threads.com'].map((d) => `*://*.${d}/*`);
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'kd-link', title: 'Download with KlyxDown', contexts: ['link'] });
     chrome.contextMenus.create({ id: 'kd-media', title: 'Download with KlyxDown', contexts: ['video', 'audio', 'image'] });
     chrome.contextMenus.create({ id: 'kd-selection', title: 'Download selected links with KlyxDown', contexts: ['selection'] });
     chrome.contextMenus.create({ id: 'kd-page', title: 'Download all links with KlyxDown', contexts: ['page'] });
+    // Feeds cover their videos with clickable layers, so the browser sees a page, not a video.
+    chrome.contextMenus.create({ id: 'kd-video', title: 'Download this video with KlyxDown', contexts: ['page'], documentUrlPatterns: FEEDS });
   });
 });
 
@@ -182,9 +228,9 @@ function collectLinks(selectionOnly) {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const referrer = info.pageUrl || tab?.url || null;
-  if (info.menuItemId === 'kd-media' && info.mediaType !== 'image' && !/^https?:/i.test(info.srcUrl ?? '')) {
+  if (info.menuItemId === 'kd-video' || (info.menuItemId === 'kd-media' && info.mediaType !== 'image' && !/^https?:/i.test(info.srcUrl ?? ''))) {
     // Streaming players (blob: sources) are fetched from the page with yt-dlp.
-    await sendMedia(tab);
+    await sendMedia(tab, null, info.frameId, true);
     return;
   }
   if (info.menuItemId === 'kd-link' || info.menuItemId === 'kd-media') {

@@ -91,6 +91,25 @@ fn header_args(
     Ok(args)
 }
 
+/// yt-dlp's failure as people should read it. Sites that show a video only to signed-in
+/// people (Instagram reels, YouTube's bot check) make yt-dlp suggest command-line cookie
+/// flags; KlyxDown's way is the browser extension, which brings the sign-in along. Cookies
+/// alone don't prove a sign-in (sites set some for every visitor), so one text covers both.
+pub(crate) fn ytdlp_error(stderr: &str) -> String {
+    let lower = stderr.to_ascii_lowercase();
+    let wall = [
+        "--cookies",
+        "login required",
+        "empty media response",
+        "sign in to confirm",
+    ];
+    if wall.iter().any(|w| lower.contains(w)) {
+        "This site shows the video only to signed-in people, or is limiting requests. Sign in on the site in your browser, then send the video with the KlyxDown extension (right-click it) so your sign-in comes along. If you already did, try again in a few minutes.".into()
+    } else {
+        runner::last_error(stderr, "yt-dlp")
+    }
+}
+
 /// A cookie file path, removed when this goes away (also when a pause kills the run).
 struct CookieFile(PathBuf);
 
@@ -152,10 +171,9 @@ pub(crate) async fn info(
         .map_err(|_| Error::Network("The site took too long to answer.".into()))??;
     drop(cookies);
     if !out.status.success() {
-        return Err(Error::Network(runner::last_error(
-            &String::from_utf8_lossy(&out.stderr),
-            "yt-dlp",
-        )));
+        return Err(Error::Network(ytdlp_error(&String::from_utf8_lossy(
+            &out.stderr,
+        ))));
     }
     let json: Value = serde_json::from_slice(&out.stdout)
         .map_err(|e| Error::Network(format!("yt-dlp answered something unexpected: {e}")))?;
@@ -370,7 +388,7 @@ pub(crate) async fn run(shared: &Shared, job: &Job) -> std::result::Result<Finis
     drop(cookies);
     ext.set_detail(None);
     if !status.success() {
-        return Err(stop(runner::last_error(&errors, "yt-dlp")));
+        return Err(stop(ytdlp_error(&errors)));
     }
     let path = final_path.ok_or_else(|| stop("yt-dlp finished without saving a file.".into()))?;
     let size = std::fs::metadata(&path).ok().map(|m| m.len());
@@ -437,6 +455,16 @@ mod tests {
         assert_eq!(
             stage("[Merger] Merging formats into \"x.mp4\""),
             Some("Merging audio and video")
+        );
+    }
+
+    #[test]
+    fn sign_in_walls_point_to_the_extension() {
+        let ig = "ERROR: [Instagram] C1: Instagram sent an empty media response. Check if this post is accessible in your browser without being logged-in. If it is not, then use --cookies-from-browser or --cookies for the authentication.";
+        assert!(ytdlp_error(ig).contains("KlyxDown extension"));
+        assert_eq!(
+            ytdlp_error("ERROR: [generic] Unsupported URL: https://x.test/"),
+            "[generic] Unsupported URL: https://x.test/"
         );
     }
 

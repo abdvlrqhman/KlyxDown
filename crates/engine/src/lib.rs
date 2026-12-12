@@ -471,6 +471,7 @@ impl Engine {
                 bytes: torrent::encode(&bytes),
                 files,
                 dir,
+                public: !info.private,
             }),
             seed: req.seed,
             convert: req.convert.clone(),

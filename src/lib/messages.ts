@@ -43,5 +43,6 @@ export const MESSAGES = [
   msg('Converting the audio'),
   msg('Finishing the video file'),
   msg('yt-dlp is not installed yet.'),
+  msg('This site shows the video only to signed-in people, or is limiting requests. Sign in on the site in your browser, then send the video with the KlyxDown extension (right-click it) so your sign-in comes along. If you already did, try again in a few minutes.'),
   msg('ffmpeg is not installed yet.'),
 ];
