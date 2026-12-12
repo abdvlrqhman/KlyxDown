@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "KlyxDown",
-  "version": "0.1.0",
+  "version": "0.2.4",
   "identifier": "net.spacie.klyxdown",
   "build": {
     "beforeDevCommand": "node scripts/bridge.mjs && npm run dev",
@@ -26,7 +26,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: https:; media-src 'self' http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
@@ -46,7 +46,19 @@
       "binaries/klyxdown-bridge"
     ],
     "homepage": "https://spacie.net/klyxdown",
-    "copyright": "Spacie"
+    "copyright": "Spacie",
+    "license": "GPL-3.0-or-later",
+    "fileAssociations": [
+      {
+        "ext": [
+          "torrent"
+        ],
+        "name": "BitTorrent file",
+        "description": "BitTorrent file",
+        "role": "Viewer",
+        "mimeType": "application/x-bittorrent"
+      }
+    ]
   },
   "plugins": {
     "updater": {
@@ -56,6 +68,13 @@
       ],
       "windows": {
         "installMode": "passive"
+      }
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "magnet"
+        ]
       }
     }
   }
