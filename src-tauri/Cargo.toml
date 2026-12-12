@@ -22,7 +22,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 tracing.workspace = true
-tauri = { version = "2.12.5", features = ["tray-icon"] }
+tauri = { version = "2.13.0", features = ["tray-icon"] }
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-clipboard-manager = "2.5.0"
 tauri-plugin-dialog = "2.8.4"
@@ -46,9 +46,9 @@ keyring = "4.2"
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree through the autostart plugin.
-windows-registry = "0.101"
+windows-registry = "0.6"
 # Already in the tree through Tauri; only the metered-connection check is added.
-windows = { version = "0.101", features = ["Networking_Connectivity"] }
+windows = { version = "0.62", features = ["Networking_Connectivity"] }
 
 [target.'cfg(unix)'.dependencies]
 # Already in the tree: ends the keep-awake helper's process group.

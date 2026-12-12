@@ -73,7 +73,7 @@ pub fn parse(xml: &str) -> Result<Vec<MetalinkFile>, String> {
                 }
             }
             // quick-xml reports `&amp;` and `&#38;` apart from the text around them.
-            Ok(Event::Text(t)) => text.push_str(&t.xml_content().unwrap_or_default()),
+            Ok(Event::Text(t)) => text.push_str(&t.xml10_content().unwrap_or_default()),
             Ok(Event::GeneralRef(r)) => match r.resolve_char_ref() {
                 Ok(Some(c)) => text.push(c),
                 _ => text.push_str(
@@ -157,7 +157,11 @@ fn attr(e: &BytesStart, key: &str) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| a.key.local_name().as_ref() == key.as_bytes())
-        .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
+        .and_then(|a| {
+            a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .ok()
+                .map(|v| v.into_owned())
+        })
 }
 
 fn is_link(s: &str) -> bool {
