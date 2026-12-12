@@ -68,7 +68,7 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }} --config src-tauri/tauri.updater.conf.json
           # latest.json (what installed copies check) points Windows at the NSIS installer.
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           updaterJsonPreferNsis: true
 
   extension:
