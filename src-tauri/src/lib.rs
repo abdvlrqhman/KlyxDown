@@ -58,6 +58,17 @@ pub struct AppState {
     pub remote: Mutex<Option<remote::Running>>,
 }
 
+/// Hides the window to the tray without breaking a minimized one. tao only notices a minimize
+/// that comes through the title bar; after Win+D or another app minimizes the window, hiding
+/// it rewrites its style without "minimized", so it stays stuck at Windows' minimized spot
+/// (-32000, tiny) and the next show is a thin bar. `minimize()` first syncs tao with the OS.
+fn hide_to_tray(window: &tauri::Window) {
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.minimize();
+    }
+    let _ = window.hide();
+}
+
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -179,13 +190,13 @@ pub fn run() {
             match event {
                 WindowEvent::CloseRequested { api, .. } if to_tray_on_close => {
                     api.prevent_close();
-                    let _ = window.hide();
+                    hide_to_tray(window);
                 }
                 // Catches OS-initiated minimize too (taskbar click, Win+Down).
                 WindowEvent::Resized(_)
                     if to_tray_on_minimize && window.is_minimized().unwrap_or(false) =>
                 {
-                    let _ = window.hide();
+                    hide_to_tray(window);
                 }
                 _ => {}
             }
