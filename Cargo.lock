@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "klyxdown"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "axum",
  "block2",
@@ -2728,11 +2728,11 @@ dependencies = [
 
 [[package]]
 name = "klyxdown-bridge"
-version = "0.2.4"
+version = "0.2.5"
 
 [[package]]
 name = "klyxdown-engine"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "axum",
  "base64 0.23.1",
